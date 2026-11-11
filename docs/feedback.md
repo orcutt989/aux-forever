@@ -199,6 +199,9 @@ For whoever fixes or builds from it:
 | [FB-090](#fb-090-use-ahdb-scanned-prices-instead-of-running-a-separate-aux-scan) | 2026-12-05 | BKMorpheus | request | Other (price data) | n/a | Use AHDB scanned prices instead of needing aux's own Full scan | new |
 | [FB-091](#fb-091-sniper-says-needs-3-days-of-full-scans-despite-weeks-of-scanning) | 2026-12-08 | takoh | ux | Sniper | S2 | Sniper says "needs 3 days of Full scans" even after weeks of scanning | released 0.10.0.2 (2026-12-09) |
 | [FB-092](#fb-092-buying-a-bank-tab-blocked-with-blizzard-ui-taint-popup-on-latest-version) | 2026-12-08 | Zetal | bug | Other (Bank) | S1 | Buying a bank tab fails with "auxForever has been blocked from an action only available to the Blizzard UI" on latest version | released 0.10.0.2 (2026-12-09) |
+| [FB-054](#fb-054-bag-searching-cannot-sort-by-bag-slots) | 2026-11-17 | jebbush | request | Post | n/a | Bag searching: cannot sort by bag slots | new |
+| [FB-055](#fb-055-too-slow-to-keep-up-with-quickly-changing-prices-and-snipe-undercuts) | 2026-11-17 | khorrs; Tyler | ux | Sniper | n/a | Too slow to keep up with quickly changing prices and snipe undercuts | built 0.8.2.2 (build 2, not tested in game) |
+| [FB-093](#fb-093-random-suffix-stats-missing-on-fast-parent-tooltips) | 2026-11-06 | Eacail | bug | Search / tooltip | S2 | Random suffix +stats missing on Fast parent tooltips (opened auctions OK) | in-progress (fork) |
 
 ## Players
 
@@ -4275,6 +4278,38 @@ Recorder's notes:
 Unknowns: `[Unknown]` which exact taint vector fired in `Zetal`'s session (`UpdateUIPanelPositions` vs `StaticPopup` vs `inventory.lua` vs interaction with another addon), since we have no in-game `taint.log` yet. Removing all three vectors in `auxForever` fixes the block without needing to follow up with the player.
 
 Ask Tyler: approve shipping the `FB-092` taint cleanup in `0.10.0.2` right away? If Tyler has an alt that has not bought all bank bag slots yet, testing one bank slot purchase with `/console taintLog 2` (or testing the `0.10.0.2` build) can confirm it `[Seen]`.
+
+### FB-093: Random suffix stats missing on Fast parent tooltips
+
+- Received: 2026-11-06
+- From: Eacail
+- Where: direct report while testing auxForever on Forever
+- Source: none (session notes)
+- Version: forever-0.7.1.1
+- Type: bug
+- Area: Search / tooltip
+- Severity: S2
+- Status: in-progress (fork patch rebased onto 0.8.2.2)
+- Proposed: this patch
+
+Said:
+> notice it does work when you right click a search result and it breaks out the auctions. that tooltip works but not the parent
+
+Steps / setup:
+1. Fast search for random-suffix gear (e.g. "of Strength", "of the Bear").
+2. Hover the parent Fast row icon: suffix name may show, rolled +stats do not.
+3. Open the item (click / break out auctions): hover an auction icon: +stats show.
+
+Recorder's notes:
+- Inference: Fast parent rows call `GameTooltip:SetItemKey`, which on Forever shows the suffix name
+  but often drops the bonus IDs that `C_Item.GetItemStats` needs. Opened auctions call
+  `SetHyperlink` with `result.itemLink`, which still carries the bonus IDs.
+- Fix: stash full links, inject missing +stat lines from `GetItemStats` deltas, remember one
+  auction link per `itemID:itemSuffix` so the Fast parent can reuse it after the item is opened,
+  and try a synthetic bonus link from `itemSuffix` when that works.
+
+Unknowns: whether Forever ever accepts `itemSuffix` as a bonus ID in a synthetic link without an
+opened auction; if not, parent rows need one open per item key per session.
 
 ## Before this log
 

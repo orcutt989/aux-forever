@@ -368,6 +368,14 @@ function SlashCmdList.AUX(command)
         aux.print('Undercut mode [' .. status(aux.account_data.post_undercut) .. '] - /aux undercut on|off (it starts off each time the auction house opens)')
     elseif arguments[1] == 'clear' and arguments[2] == 'post' then
         aux.clear_post_data()
+    elseif arguments[1] == 'suffix' then
+        for _, line in ipairs(require('aux.core.tooltip').suffix_report()) do
+            aux.print(line)
+        end
+    elseif arguments[1] == 'smoke' then
+        for _, line in ipairs(require('aux.core.tooltip').smoke_report()) do
+            aux.print(line)
+        end
 	else
 		aux.print('Usage:')
         aux.print('- settings (open Options > AddOns > auxForever; aliases: config, options)')
@@ -409,6 +417,8 @@ function SlashCmdList.AUX(command)
 		aux.print('- memory (how much memory aux uses)')
 		aux.print('- price <item> (what aux has recorded for an item)')
 		aux.print('- price reset <item> (clear local price history for one item)')
+        aux.print('- suffix (dump random-suffix stats for the last hovered AH item)')
+        aux.print('- smoke (tooltip switches + DE/value/vendor check for the open tip)')
         aux.print('- clear post')
     end
 end

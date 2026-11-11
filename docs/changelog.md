@@ -6,6 +6,15 @@ CurseForge file's changelog box.
 A change that comes from a player's feedback credits them by in-game name at the end of its line:
 "(suggested by Darkhorse)" or "(reported by Darkhorse)". Who to credit is in `docs/feedback.md`.
 
+## Unreleased
+
+### Search / tooltips
+
+- Disenchant expected value uses each reagent's **latest** AH price (usual only as fallback).
+- of-the-X green +stats no longer leak onto the next tip. Local scanner: `tests/test-suffix-leak.ps1`.
+- White/gray items no longer show Disenchant %; green gear still does.
+- Random-suffix gear again shows rolled +stats on auction Fast parent tooltips (reported by Eacail).
+
 ## 0.10.1 (2026-12-09)
 
 **Full game restart required** when updating to `0.10.1` (two new files added: `core/ledger.lua`
@@ -699,7 +708,6 @@ Fixes and speed from a full review of the code (2026-11-10,
   Post settings saved for such gear (a hidden item, a duration) start fresh once.
 
 A **full game restart** is needed to update (new files).
-
 ## 0.7.1.1 (2026-10-19)
 
 ### Post tab
