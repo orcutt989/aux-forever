@@ -654,7 +654,8 @@ function aux.event.AUX_LOADED()
         end
         local tip_quality
         pcall(function() tip_quality = info.quality_from_tooltip_data(data) end)
-        extend_tooltip(tooltip, link, tooltip_quantity(tooltip), tip_quality)
+        -- tip_quality for DE; data for Waylaid Crate bundle lines (tooltip_texts)
+        extend_tooltip(tooltip, link, tooltip_quantity(tooltip), tip_quality, data)
         pcall(schedule_suffix_stats, tooltip, link)
     end)
     aux.event_listener('GET_ITEM_INFO_RECEIVED', function(item_id, success)
@@ -703,7 +704,13 @@ function M.age_suffix(age, age_seconds)
     return '  ' .. color(text)
 end
 
-function extend_tooltip(tooltip, link, quantity, tip_quality)
+-- tip_quality: Forever ItemName quality when the link has no |cnIQ color.
+-- data: tooltip data table (crate bundle lines). Tests may still pass data as the 4th argument.
+function extend_tooltip(tooltip, link, quantity, tip_quality, data)
+    if type(tip_quality) == 'table' and data == nil then
+        data, tip_quality = tip_quality, nil
+        pcall(function() tip_quality = info.quality_from_tooltip_data(data) end)
+    end
     local item_id, suffix_id = info.parse_link(link)
     -- 0.9 (FB-058, jebbush; Tyler): full stack by default, hold Shift for 1 item.
     -- Turning /aux tooltip stack off restores 1 item by default and Shift for the stack.
