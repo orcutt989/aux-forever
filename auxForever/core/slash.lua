@@ -37,11 +37,17 @@ end
 -- /aux memory detail: how many entries aux's main stores hold, to find one that keeps growing
 function M.memory_detail()
     local known, seen, deals, markets = require('aux.tabs.sniper').memory_counts()
-    local cached, today = require('aux.core.history').memory_counts()
+    local hist = require('aux.core.history')
+    local cached, today = hist.memory_counts()
     local searches, records = require('aux.tabs.search').memory_counts()
+    local depth = hist.max_complete_days(aux.faction_data and aux.faction_data.history)
+    local items = 0
+    for _ in pairs(aux.faction_data and aux.faction_data.history or empty) do
+        items = items + 1
+    end
     return {
         format('Sniper: %d items known, %d seen last round, %d deals, %d markets read', known, seen, deals, markets),
-        format('History: %d usual prices cached, %d items seen today', cached, today),
+        format('History: %d items saved, %d usual prices cached, %d seen today, deepest complete looks %d', items, cached, today, depth),
         format('Search: %d searches kept, %d result rows', searches, records),
         format('Post: listings kept for %d items', require('aux.tabs.post').memory_counts()),
         format('Tooltips: %d items checked', require('aux.core.tooltip').memory_counts()),

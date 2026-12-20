@@ -5,6 +5,7 @@ local info = require 'aux.util.info'
 local money = require 'aux.util.money'
 local scan = require 'aux.core.scan'
 local history = require 'aux.core.history'
+local ahledger = require 'aux.core.ahledger'
 local buy_bar = require 'aux.gui.buy_bar'
 local filter_util = require 'aux.util.filter'
 
@@ -157,6 +158,26 @@ function M.rest_market(cheapest, sellers, others, total)
     end
 end
 
+-- Live market from the auctions just opened (market_now), else AHledger's live median for the
+-- player's market (sync's price table), else today's complete history market when it has volume
+-- and sits above this listing (a wall, not the dump read_item just wrote).
+-- Usual price itself now includes today's market and tracks crashes (history.compute_value); this
+-- only supplies a same-day undercut wall so FB-036 flat markets are not "% of usual" phantoms.
+function M.deal_market(item_key, live_market, listing_price)
+    if live_market and live_market > 0 then
+        return live_market
+    end
+    -- Sync's live median for this realm (RP Horde US, etc.). When it exists, do not fall back to
+    -- aux's Full-scan wall: that is what made flat books look like undercuts of a stale 4g market.
+    local ahl = ahledger.median(item_key)
+    if ahl and ahl > 0 then
+        if listing_price and ahl > listing_price then
+            return ahl
+        end
+        return
+    end
+end
+
 -- today's market from records just read (one item, every version of its name read; the player's own
 -- left out). Costs no request: the Sniper reads a candidate's auctions anyway.
 function M.market_now(records)
@@ -211,6 +232,16 @@ function M.item_facts(key, item_id)
     if quality == POOR then
         return nil, 0, 0
     end
+    -- AHledger sync's live median for this realm/faction (not 7d/30d — those lag crashes on
+    -- thin RP houses). Unlocks Sniper without three thick Full-scan days of aux history.
+    local ahl_usual = ahledger.usual(item_id or key)
+    if ahl_usual and ahl_usual > 0 then
+        if history_days < MIN_DAYS then
+            history_days = MIN_DAYS
+        end
+        history_days_known = true
+        return ahl_usual, sell_price or 0, MIN_DAYS
+    end
     local usual, days = history.value_and_complete_days(key)
     if days > history_days then
         history_days = days
@@ -237,6 +268,10 @@ end
 -- the usual price, how far along it is. nil when all is well. A warning, not a lock: below vendor
 -- deals need no history, and the game allows a Full scan only once every 15 minutes (Tyler, build 9).
 function M.history_notice(now, last_scan, days, known, comp_status)
+    -- AHledger medians stand in for the usual price, so no stale/thin history notice then
+    if ahledger.available() then
+        return
+    end
     local comp_fresh = comp_status and comp_status.enabled and (comp_status.age_seconds or 0) <= STALE_SECONDS
     local local_fresh = last_scan and last_scan > 0 and now - last_scan <= STALE_SECONDS
     if not comp_fresh and not local_fresh then
@@ -368,7 +403,7 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
         set_gone(old)
         return
     end
-    local market = market_now(listed)
+    local market = deal_market(cheapest.price_key or cheapest.item_key, market_now(listed), ceil(cheapest.unit_buyout_price))
     markets[key] = market and {market = market, at = GetTime()} or nil
     local reason, profit, pct = judge_record(cheapest, market)
     if not reason then
@@ -724,7 +759,7 @@ function check_list(results, seen, validator, round_scope_id)
                     -- stopped by a click on a deal left the rest marked judged, never opened, so
                     -- those deals were missed until their price changed (found with the slow test
                     -- auction house)
-                    local market = remembered_market(key, price_key, price)
+                    local market = deal_market(price_key, remembered_market(key, price_key, price), price)
                     if judge(price, usual, vendor, days, percent, min_profit, market) then
                         tinsert(candidates, result)
                         candidate_keys[#candidates] = price_key
@@ -1073,7 +1108,7 @@ local function refresh_deal(record)
             refreshing = nil
             if record.commodity then
                 local tiers = {}
-                local market = market_now(fresh)
+                local market = deal_market(record.price_key or record.item_key, market_now(fresh), record.unit_buyout_price and ceil(record.unit_buyout_price))
                 for _, tier in ipairs(fresh) do
                     if judge_record(tier, market) then
                         tinsert(tiers, tier)

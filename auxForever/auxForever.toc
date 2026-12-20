@@ -3,6 +3,7 @@
 ## Title: auxForever
 ## Version: forever-0.10.1
 ## Notes: aux by shirsig, re-imagined by a fan
+## OptionalDeps: AHledger
 ## SavedVariables: aux
 ## OptionalDeps: auxForever_AppData
 
@@ -23,6 +24,7 @@ util\info.lua
 core\history.lua
 core\inventory.lua
 core\ledger.lua
+core\ahledger.lua
 core\api.lua
 core\disenchant.lua
 util\filter.lua

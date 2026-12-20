@@ -1086,6 +1086,47 @@ local INVENTORY_TYPES = {
     INVTYPE_QUIVER = 27, INVTYPE_RELIC = 28,
 }
 
+-- The leaf (or mid-level) filters for a Which-items choice, same walk as core/scan.category_filters.
+function M.auction_category_filters(class_index, subclass_index, slot_index)
+    if not AuctionCategories or not class_index then
+        return {}
+    end
+    local category = AuctionCategories[class_index]
+    if category and subclass_index then
+        category = category.subCategories and category.subCategories[subclass_index]
+        if category and slot_index then
+            category = category.subCategories and category.subCategories[slot_index]
+        end
+    end
+    return category and category.filters or {}, category and category.implicitFilter
+end
+
+-- True when the item fits at least one entry of an AuctionCategories.filters list (classID /
+-- subClassID / inventoryType). Used by the search validator so One-Handed Axes cannot keep a
+-- Two-Handed Axe if the auction house only filtered by weapon family.
+function M.item_matches_class_filters(item_id, filters)
+    if not filters or #filters == 0 then
+        return true
+    end
+    -- Unknown item: keep it (do not empty a search because the client has not cached the type yet)
+    if not item_id or not C_Item or not C_Item.GetItemInfoInstant then
+        return true
+    end
+    local _, _, _, item_equip_loc, _, class_id, subclass_id = C_Item.GetItemInfoInstant(item_id)
+    if not class_id then
+        return true
+    end
+    local inventory_type = INVENTORY_TYPES[item_equip_loc or '']
+    for _, filter in ipairs(filters) do
+        if filter.classID == class_id
+            and (filter.subClassID == nil or filter.subClassID == subclass_id)
+            and (filter.inventoryType == nil or filter.inventoryType == inventory_type) then
+            return true
+        end
+    end
+    return false
+end
+
 -- The slot of an item in the auction house's categories, found by its equip location
 -- ("INVTYPE_CLOAK"), not by name: the game names slots ("Cloak") differently from equip locations,
 -- so an exact search never had a slot. Worse, a cloak is cloth armor that Forever files under

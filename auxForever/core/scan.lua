@@ -450,17 +450,7 @@ function item_key_info(item_key)
 end
 
 function category_filters(blizzard_query)
-    if not AuctionCategories or not blizzard_query.class then
-        return {}
-    end
-    local category = AuctionCategories[blizzard_query.class]
-    if category and blizzard_query.subclass then
-        category = category.subCategories and category.subCategories[blizzard_query.subclass]
-        if category and blizzard_query.slot then
-            category = category.subCategories and category.subCategories[blizzard_query.slot]
-        end
-    end
-    return category and category.filters or {}, category and category.implicitFilter
+    return info.auction_category_filters(blizzard_query.class, blizzard_query.subclass, blizzard_query.slot)
 end
 
 function browse_query(blizzard_query)

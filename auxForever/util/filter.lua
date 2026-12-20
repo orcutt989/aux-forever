@@ -582,12 +582,22 @@ function validator(filter)
             validators[i] = filters[name].validator(parse_parameter(filters[name].input_type, param))
         end
     end
+    -- Client-side category check: Forever's auction house may keep axe/mace/sword families and
+    -- ignore One-Handed vs Two-Handed subclass IDs. Drop anything outside the chosen filters.
+    local class_filters
+    if filter.blizzard.class then
+        local bq = blizzard_query(filter)
+        class_filters = info.auction_category_filters(bq.class, bq.subclass, bq.slot)
+    end
     return function(record)
         local item_info_without_suffix = info.item(record.item_id) -- TODO retail is this always available?
         -- exact: the item's own name (every ending), or since 0.8 its full name with the ending
         if filter.blizzard.exact
             and not (item_info_without_suffix and strlower(item_info_without_suffix.name) == filter.blizzard.name)
             and not (record.name and strlower(record.name) == filter.blizzard.name) then
+            return false
+        end
+        if class_filters and not info.item_matches_class_filters(record.item_id, class_filters) then
             return false
         end
         local stack = {}

@@ -8,6 +8,18 @@ A change that comes from a player's feedback credits them by in-game name at the
 
 ## Unreleased
 
+### Sniper
+
+- Optional AHledger bridge (core/ahledger.lua): when the AHledger addon is installed, the Sniper
+  uses its median for the usual price and, when the auctions just read give no market, as the
+  market to compare against. Price history itself stays as in 0.10.1.
+
+### Search
+
+- One-Handed / Two-Handed weapon searches drop the other hand even when the auction house only
+  filters by weapon type (axe, mace, …). The client checks each result against the category's
+  class/subclass filters.
+
 ### Search / tooltips
 
 - Disenchant expected value uses each reagent's **latest** AH price (usual only as fallback).
