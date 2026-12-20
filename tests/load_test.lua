@@ -10893,6 +10893,100 @@ try('search % of usual: AHledger usual for items without a random ending', funct
   for _, key in ipairs{'11177:0', '10380:of spirit', '2589:0'} do h.data[key] = nil end
 end)
 
+
+-- The Post tab's "% of usual" displays follow the Sniper and the Search tab: AHledger's usual price
+-- for items without a random ending, aux's own per-ending history for gear with a random ending.
+-- The usual-price row's price and the automatic price stay aux's own history.
+try('post % of usual: AHledger usual for items without a random ending', function()
+  local post = loadstring("select(2, ...) 'aux.tabs.post'; return _M")('auxForever', addon)
+  local aux = loadstring("select(2, ...) 'aux.test.postpct'; return require 'aux'")('auxForever', addon)
+  local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
+  local gui = loadstring("select(2, ...) 'aux.gui'; return _M")('auxForever', addon)
+  local d = h.today()
+  local function hist(key, v)
+    h.write_record(key, {day = d, points = {{value = v, day = d - 1, units = 10}, {value = v, day = d - 2, units = 10}, {value = v, day = d - 3, units = 10}}})
+  end
+  hist('11177:0', 20000)
+  hist('10380:of spirit', 20000)
+  hist('2589:0', 1000)
+  local saved_api = rawget(_G, 'AHledgerAPI')
+  local prices = {
+    [11177] = {median = 36500, median7d = 9907, quantity = 54},
+    [10380] = {median = 42000, median7d = 34127, quantity = 9},
+  }
+  local function pct(price, usual) return gui.percentage_historical(math.floor(price / usual * 100 + 0.5)) end
+  local buyout_rows
+  local saved_buyout = rawget(post.buyout_listing, 'SetData')
+  local saved_bid = rawget(post.bid_listing, 'SetData')
+  rawset(post.buyout_listing, 'SetData', function(_, rows) buyout_rows = rows end)
+  rawset(post.bid_listing, 'SetData', function() end)
+  local saved_item = post.selected_item
+  local function setup(key, id, name, price)
+    post.clear_auctions()
+    post.record_auction({item_key = key, commodity = true, unit_buyout_price = price, count = 5, duration = 3, owner = 'Someone'})
+    post.selected_item = {commodity = true, key = key, item_id = id, name = name, quality = 1, count = 5, max_stack = 20}
+    post.update_auction_listings()
+  end
+  local function listing_pct(price)
+    for _, row in ipairs(buyout_rows or {}) do
+      if not row.record.historical_value and row.record.unit_price == price then return row.cols[4].value end
+    end
+  end
+  local function usual_row()
+    for _, row in ipairs(buyout_rows or {}) do
+      if row.record.historical_value then return row end
+    end
+  end
+
+  rawset(_G, 'AHledgerAPI', {GetMarket = function() return 'forever/rp/alliance/us' end, GetPrice = function(id) return prices[tonumber(id)] end})
+  setup('11177:0', 11177, 'Small Radiant Shard', 12000)
+  check('post %: listing column uses AHledger usual (1g 20s of 99s 07c)', listing_pct(12000) == pct(12000, 9907))
+  check('post %: not aux history for that item', listing_pct(12000) ~= pct(12000, 20000))
+  local ur = usual_row()
+  check('post %: the usual-price row keeps aux history as its price', ur and ur.record.unit_price == 20000)
+  check('post %: the usual-price row shows its share of AHledger usual', ur and ur.cols[4].value == pct(20000, 9907))
+
+  setup('10380:of spirit', 10380, "Commander's Gauntlets of Spirit", 12000)
+  check('post %: random-ending gear keeps aux per-ending history', listing_pct(12000) == pct(12000, 20000))
+  setup('2589:0', 2589, 'Linen Cloth', 500)
+  check('post %: an item AHledger does not price falls back to aux history', listing_pct(500) == pct(500, 1000))
+
+  -- the readouts next to the bid and buyout price boxes (price_update runs from set_undercut_mode)
+  local mode = aux.account_data.post_undercut
+  local function readouts()
+    setup('11177:0', 11177, 'Small Radiant Shard', 12000)
+    post.set_unit_start_price(6000)
+    post.set_unit_buyout_price(12000)
+    post.set_undercut_mode(mode)
+    return post.start_price_percentage.text.__text, post.buyout_price_percentage.text.__text
+  end
+  local bid_pct, buy_pct = readouts()
+  check('post %: buyout readout uses AHledger usual', buy_pct == pct(12000, 9907))
+  check('post %: bid readout uses AHledger usual', bid_pct == pct(6000, 9907))
+  setup('10380:of spirit', 10380, "Commander's Gauntlets of Spirit", 12000)
+  post.set_unit_start_price(6000)
+  post.set_unit_buyout_price(12000)
+  post.set_undercut_mode(mode)
+  check('post %: random-ending gear readout keeps aux per-ending history', post.buyout_price_percentage.text.__text == pct(12000, 20000))
+
+  rawset(_G, 'AHledgerAPI', nil)
+  setup('11177:0', 11177, 'Small Radiant Shard', 12000)
+  check('post %: without AHledger the listing column uses aux history', listing_pct(12000) == pct(12000, 20000))
+  post.set_unit_start_price(6000)
+  post.set_unit_buyout_price(12000)
+  post.set_undercut_mode(mode)
+  check('post %: without AHledger the buyout readout uses aux history', post.buyout_price_percentage.text.__text == pct(12000, 20000))
+  ur = usual_row()
+  check('post %: without AHledger the usual-price row is 100%', ur and ur.cols[4].value == gui.percentage_historical(100))
+
+  rawset(post.buyout_listing, 'SetData', saved_buyout)
+  rawset(post.bid_listing, 'SetData', saved_bid)
+  rawset(_G, 'AHledgerAPI', saved_api)
+  post.selected_item = saved_item
+  post.clear_auctions()
+  for _, key in ipairs{'11177:0', '10380:of spirit', '2589:0'} do h.data[key] = nil end
+end)
+
 -- what players do while the auction house is still answering: a slow auction house that answers
 -- a second later (tests/timing_test.lua, tests/slow_server.lua; FB-021)
 local test_env = {

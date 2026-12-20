@@ -8,6 +8,7 @@ local money = require 'aux.util.money'
 local scan_util = require 'aux.util.scan'
 local scan = require 'aux.core.scan'
 local history = require 'aux.core.history'
+local ahledger = require 'aux.core.ahledger'
 local item_listing = require 'aux.gui.item_listing'
 local al = require 'aux.gui.auction_listing'
 local gui = require 'aux.gui'
@@ -300,10 +301,18 @@ function M.next_item_after(name, key, records)
 	return best
 end
 
+-- The usual price the "% of usual" displays compare with: AHledger's usual price for items without
+-- a random ending, as the Sniper and the Search tab use, else aux's own history (random endings, or
+-- no AHledger price). Display only: the usual-price row and the automatic price keep history.value.
+local function usual_for_percent(item_key)
+	return ahledger.usual_for_key(item_key) or history.value(item_key)
+end
+
 function update_auction_listing(listing, records, reference)
 	local rows = {}
 	if selected_item then
 		local historical_value = history.value(selected_item.key)
+		local usual_percent = usual_for_percent(selected_item.key)
 		local stack_size = stack_size_input:GetNumber()
 		-- every price in the list keeps all its parts when any of them has copper (money.set_full_parts)
 		local amounts = {historical_value and ceil(historical_value) or 0}
@@ -321,7 +330,7 @@ function update_auction_listing(listing, records, reference)
                 { value = record.own and aux.color.green(units) or units },
 				{ value = al.time_left(record.duration) },
 				{ value = money.to_string(price, true, nil, price_color) },
-				{ value = historical_value and gui.percentage_historical(aux.round(price / historical_value * 100)) or '---' },
+				{ value = usual_percent and gui.percentage_historical(aux.round(price / usual_percent * 100)) or '---' },
             },
 				record = record,
             })
@@ -332,7 +341,7 @@ function update_auction_listing(listing, records, reference)
 				{ value = '---' },
 				{ value = '---' },
 				{ value = money.to_string(historical_value * (listing == 'bid' and aux.account_data.post_bid == 'stack' and stack_size_input:GetNumber() or 1), true, nil, aux.color.green) },
-				{ value = historical_value and gui.percentage_historical(100) or '---' },
+				{ value = usual_percent and gui.percentage_historical(aux.round(historical_value / usual_percent * 100)) or '---' },
             },
 				record = { historical_value = true, stack_size = stack_size, unit_price = historical_value }
             })
@@ -384,7 +393,7 @@ end
 
 function price_update()
     if selected_item then
-        local historical_value = history.value(selected_item.key)
+        local usual_percent = usual_for_percent(selected_item.key)
         if get_bid_selection() or get_buyout_selection() then
 	        set_unit_start_price(undercut(get_bid_selection() or get_buyout_selection(), stack_size_input:GetNumber(), get_bid_selection()))
 	        unit_start_price_input:SetText(money.to_string(get_unit_start_price(), true, nil, nil, true))
@@ -393,8 +402,8 @@ function price_update()
 	        set_unit_buyout_price(undercut(get_buyout_selection(), stack_size_input:GetNumber()))
 	        unit_buyout_price_input:SetText(money.to_string(get_unit_buyout_price(), true, nil, nil, true))
         end
-        start_price_percentage:SetText(historical_value and gui.percentage_historical(aux.round(get_unit_start_price() / historical_value * 100)) or '---')
-        buyout_price_percentage:SetText(historical_value and gui.percentage_historical(aux.round(get_unit_buyout_price() / historical_value * 100)) or '---')
+        start_price_percentage:SetText(usual_percent and gui.percentage_historical(aux.round(get_unit_start_price() / usual_percent * 100)) or '---')
+        buyout_price_percentage:SetText(usual_percent and gui.percentage_historical(aux.round(get_unit_buyout_price() / usual_percent * 100)) or '---')
         price_note:SetText(price_note_text())
     end
 end
