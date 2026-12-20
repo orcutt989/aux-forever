@@ -2113,7 +2113,7 @@ try('ahledger: sniper uses sync medians for the player market', function()
     return saved_info(id)
   end
   check('ahledger: available when API is present', ahl.available())
-  check('ahledger: thick book usual is live not 7d', ahl.usual(250351) == 25000)
+  check('ahledger: thick book usual is the lower of live and 7d', ahl.usual(250351) == 25000)
   check('ahledger: thick crash usual is live', ahl.usual(12364) == 11000)
   check('ahledger: thin high ask usual is min(live,7d)', ahl.usual(4777) == 13148)
   check('ahledger: item usual prefers sync', select(1, sniper.item_facts('250351:0', 250351)) == 25000)
@@ -5998,13 +5998,15 @@ try('0.8.2: the Sniper checks today\'s market', function()
   check('fb036: market: hundreds just above the cheapest price', sniper.market_now({rec(85, 2), rec(87, 45), rec(90, 300)}) == 87)
   check('fb036: market: a few cheap units next to a normal market do not set it', sniper.market_now({rec(850, 12), rec(1000, 5), rec(2300, 100)}) == 2300)
   check('fb036: market: one price asked by 3 sellers is the market', sniper.market_now({rec(210, 80, {seller_count = 3})}) == 210)
-  check('fb036: market: one price from one seller says nothing', sniper.market_now({rec(210, 80)}) == nil)
+  -- a wall of 20+ units is the market even from one seller (commodity wall guard)
+  check('fb036: market: one price from one seller, a few units, says nothing', sniper.market_now({rec(210, 4)}) == nil)
+  check('fb036: market: 80 units at one price from one seller is the market', sniper.market_now({rec(210, 80)}) == 210)
   check('fb036: market: a lone auction says nothing', sniper.market_now({rec(500, 1)}) == nil)
   check('fb036: market: the player\'s own listings do not count', sniper.market_now({rec(500, 1), rec(510, 50, {own = true})}) == nil)
 
   -- a round: usual 22s for every item, 3 days of Full scans
   local d = h.today()
-  for id = 601, 605 do
+  for id = 601, 606 do
     h.write_record(id .. ':0', {day = d, points = {{value = 2200, day = d - 1, units = 10}, {value = 2200, day = d - 2, units = 10}, {value = 2200, day = d - 3, units = 10}}})
   end
   local items = {
@@ -6012,8 +6014,10 @@ try('0.8.2: the Sniper checks today\'s market', function()
     {id = 601, name = 'Flat Herb', commodity = true, min = 85, qty = 347, sell = 1, auctions = {{buyout = 85, qty = 2}, {buyout = 87, qty = 45}, {buyout = 90, qty = 300}}},
     -- the whole market at one price, many sellers
     {id = 602, name = 'Flat Ore', commodity = true, min = 210, qty = 80, sell = 1, auctions = {{buyout = 210, qty = 80, sellers = 6}}},
-    -- one seller dumping, nothing else listed: still a deal against the usual price
-    {id = 603, name = 'Dumped Ore', commodity = true, min = 210, qty = 80, sell = 1, auctions = {{buyout = 210, qty = 80}}},
+    -- one seller dumping a few units, nothing else listed: still a deal against the usual price
+    {id = 603, name = 'Dumped Ore', commodity = true, min = 210, qty = 4, sell = 1, auctions = {{buyout = 210, qty = 4}}},
+    -- one seller dumping a wall of 80 units: the wall is the market, not a deal
+    {id = 606, name = 'Walled Ore', commodity = true, min = 210, qty = 80, sell = 1, auctions = {{buyout = 210, qty = 80}}},
     -- a lone piece of gear far below its usual price: the classic snipe
     {id = 604, name = 'Lone Sword', min = 300, qty = 1, sell = 1, auctions = {{buyout = 300}}},
     -- the market fell to 10s, and one is listed at 3s
@@ -6034,7 +6038,8 @@ try('0.8.2: the Sniper checks today\'s market', function()
   for _, deal in ipairs(sniper.deals) do found[deal.name] = deal end
   check('fb036: a flat market is not a deal (Swiftwren)', not found['Flat Herb'])
   check('fb036: one price many sellers ask is not a deal', not found['Flat Ore'])
-  check('fb036: one seller dumping is still a deal', found['Dumped Ore'] and found['Dumped Ore'].deal_reason == 'usual')
+  check('fb036: one seller dumping a few units is still a deal', found['Dumped Ore'] and found['Dumped Ore'].deal_reason == 'usual')
+  check('wall: one seller dumping a wall of 80 units is not a deal', not found['Walled Ore'])
   check('fb036: a lone sword is still a deal', found['Lone Sword'] and found['Lone Sword'].deal_reason == 'usual')
   check('fb036: below a fallen market it says so', found['Fallen Cloth'] and found['Fallen Cloth'].deal_reason == 'market' and found['Fallen Cloth'].deal_percent == 30
     and #found['Fallen Cloth'].deal_tiers == 1)
@@ -6056,7 +6061,7 @@ try('0.8.2: the Sniper checks today\'s market', function()
   restore()
   sniper.clear_deals()
   sniper.settings_changed()
-  for id = 601, 605 do h.data[id .. ':0'] = nil end
+  for id = 601, 606 do h.data[id .. ':0'] = nil end
 end)
 
 -- 0.8.2, FB-037 (reported by deep_structure: "i cant scan today") and FB-027: since launch the
@@ -10755,6 +10760,85 @@ try('0.10.1 History pop-out, Ledger, 30-day series, and Your Avg Buy tooltip', f
   a.faction_data.history['991003:of the wolf'] = nil
   hist.invalidate_cache()
   for i = #saved, 1, -1 do rawset(saved[i][1], saved[i][2], saved[i][3]) end
+end)
+
+
+-- Sniper deal filtering (2026-12-20): AHledger spikes, commodity walls, random-suffix gear priced
+-- by AHledger's base item, and items AHledger says did not sell this week.
+try('sniper filters: AHledger 7d clamp, commodity walls, suffix gear, no sales', function()
+  local aux = loadstring("select(2, ...) 'aux.test.snipfilter'; return require 'aux'")('auxForever', addon)
+  local sniper = loadstring("select(2, ...) 'aux.tabs.sniper'; return _M")('auxForever', addon)
+  local ahl = loadstring("select(2, ...) 'aux.core.ahledger'; return _M")('auxForever', addon)
+  local saved_api = rawget(_G, 'AHledgerAPI')
+  local prices = {
+    -- Small Radiant Shard, RP Alliance US: live median at its 30-day high, 7d much lower, thick book
+    [11177] = {median = 36500, median7d = 9907, quantity = 54, soldPerDay = 108.6},
+    -- a thick book that crashed: the live median is the lower one
+    [11178] = {median = 5000, median7d = 9907, quantity = 54, soldPerDay = 10},
+    -- Commander's Gauntlets: one AHledger median for every random ending
+    [10380] = {median = 42000, median7d = 34127, quantity = 9, soldPerDay = 4.4},
+    -- nothing sold this week
+    [70001] = {median = 10000, median7d = 10000, quantity = 3, soldPerDay = 0},
+    -- sells, and no sell estimate at all
+    [70002] = {median = 10000, median7d = 10000, quantity = 3, soldPerDay = 2.5},
+    [70003] = {median = 10000, median7d = 10000, quantity = 3},
+  }
+  rawset(_G, 'AHledgerAPI', {
+    GetMarket = function() return 'forever/rp/alliance/us' end,
+    GetPrice = function(id) return prices[tonumber(id)] end,
+  })
+  local saved_info = G.GetItemInfo
+  G.GetItemInfo = function(x)
+    local id = type(x) == 'number' and x or tonumber(tostring(x):match('item:(%d+)'))
+    if prices[id] then
+      return 'Test Item ' .. id, '|cffffffff|Hitem:' .. id .. '::::::0:0|h[Test Item]|h|r', 1, 10, 1, 'Trade Goods', 'Enchanting', 20, '', 1, 100
+    end
+    return saved_info(x)
+  end
+  -- 1. AHledger usual
+  check('filter 1: a thick-book spike is clamped to the 7d median', ahl.usual(11177) == 9907)
+  check('filter 1: a crash still follows the live median', ahl.usual(11178) == 5000)
+  check('filter 1: Sniper usual for Small Radiant Shard is 99s 07c', select(1, sniper.item_facts('11177:0', 11177)) == 9907)
+  check('filter 1: 1g 20s against 99s 07c is not a deal', sniper.judge(12000, select(1, sniper.item_facts('11177:0', 11177)), 0, 3, 99, 1) == nil)
+
+  -- 2. commodity walls
+  local function rec(price, units, extra)
+    local r = {buyout_price = price * units, unit_buyout_price = price, count = units, seller_count = 1}
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  check('filter 2: 65 units from one seller at the cheapest price is the market', sniper.market_now({rec(12000, 65), rec(37000, 30), rec(38000, 24)}) == 12000)
+  check('filter 2: 6 units holding 25%+ of the book is the market', sniper.market_now({rec(1000, 6), rec(3000, 15)}) == 1000)
+  check('filter 2: 5 units alone, nothing above, is the market', sniper.market_now({rec(1000, 5)}) == 1000)
+  check('filter 2: 4 units alone, nothing above, still says nothing', sniper.market_now({rec(1000, 4)}) == nil)
+  check('filter 2: 2 cheap units under a deep book are still a snipe', sniper.market_now({rec(1000, 2), rec(3000, 50)}) == 3000)
+  check('filter 2: 12 cheap units under a deep book are still a snipe', sniper.market_now({rec(850, 12), rec(1000, 5), rec(2300, 100)}) == 2300)
+  check('filter 2: item rows count units by auction_count', sniper.market_now({{buyout_price = 12000, unit_buyout_price = 12000, count = 1, auction_count = 65, seller_count = 1}, {buyout_price = 37000, unit_buyout_price = 37000, count = 1, auction_count = 54, seller_count = 1}}) == 12000)
+  check('filter 2: rest_market without cheapest_units keeps the old rule', sniper.rest_market(1000, 1, {{price = 3000, units = 50}}, 50) == 3000)
+  check('filter 2: rest_market with a 65-unit wall is the wall', sniper.rest_market(1000, 1, {{price = 3000, units = 50}}, 50, 65) == 1000)
+
+  -- 3. random-suffix gear is not priced by AHledger's base item
+  local su = select(1, sniper.item_facts('10380:of spirit', 10380))
+  check('filter 3: suffixed key does not use the AHledger base median', su ~= 42000 and su ~= 34127)
+  check('filter 3: the base key still uses AHledger', select(1, sniper.item_facts('10380:0', 10380)) == 34127)
+  check('filter 3: suffixed key gets no AHledger market', sniper.deal_market('10380:of spirit', nil, 10000) == nil)
+  check('filter 3: the base key still gets the AHledger market', sniper.deal_market('10380:0', nil, 10000) == 34127)
+  check('filter 3: a live market still counts for suffixed gear', sniper.deal_market('10380:of spirit', 15000, 10000) == 15000)
+
+  -- 4. nothing sold this week
+  check('filter 4: sold_per_day reads AHledger', ahl.sold_per_day(70001) == 0 and ahl.sold_per_day(70002) == 2.5 and ahl.sold_per_day(70003) == nil)
+  check('filter 4: no sales blocks a non-vendor deal', sniper.no_sales(70001, 3000, 100) == true)
+  check('filter 4: below vendor price still passes with no sales', sniper.no_sales(70001, 50, 100) == false)
+  check('filter 4: items that sell pass', sniper.no_sales(70002, 3000, 100) == false)
+  check('filter 4: no estimate passes', sniper.no_sales(70003, 3000, 100) == false)
+  check('filter 4: judge_record drops a deal on an item with no sales', sniper.judge_record({item_id = 70001, price_key = '70001:0', unit_buyout_price = 3000}) == nil)
+  check('filter 4: judge_record keeps a deal on an item that sells', sniper.judge_record({item_id = 70002, price_key = '70002:0', unit_buyout_price = 3000}) ~= nil)
+  check('filter 4: the no-sales item would be a deal against its usual price without the gate', sniper.judge(3000, select(1, sniper.item_facts('70001:0', 70001)), 100, 3, aux.account_data.sniper_percent, aux.account_data.sniper_profit) ~= nil)
+  -- vendor price of the test items is 100c: 50c is below vendor, a sure profit a vendor always pays
+  local bv = sniper.judge_record({item_id = 70001, price_key = '70001:0', unit_buyout_price = 50})
+  check('filter 4: judge_record keeps a below vendor deal with no sales', bv == 'vendor')
+  G.GetItemInfo = saved_info
+  rawset(_G, 'AHledgerAPI', saved_api)
 end)
 
 -- what players do while the auction house is still answering: a slow auction house that answers

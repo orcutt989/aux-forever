@@ -64,20 +64,18 @@ function M.price(item)
 	return row
 end
 
--- Deep enough listed quantity to trust the live median alone. Below this, a single high ask
--- (Ironwood Maul 15g x1) must not beat the 7d median (~1.3g) as Sniper "usual".
-M.THICK_QTY = 8
-
--- Sniper usual / Compared-to wall (copper). Thick books use the live median (Huge Emerald
--- crashed to ~1g while 7d/30d stayed high). Thin books use min(live, 7d) so one expensive
--- listing cannot invent multi-gold "deals".
+-- Sniper usual / Compared-to wall (copper): the lower of the live median and the 7-day median.
+-- A crash is followed at once (the live median is the lower one: Huge Emerald ~1g while 7d/30d
+-- stayed high), and a spike or reset cannot invent deals (Small Radiant Shard, RP Alliance US,
+-- 2026-12-19: live 3g 65s, its 30-day high, while 7d was 99s, so 1g 20s looked like "33% of
+-- usual"). This held for thin books only before; thick books (8+ listed) used the live median.
 function M.usual(item)
 	local row = price(item)
 	if not row or not row.median or row.median <= 0 then
 		return
 	end
-	local live, week, qty = row.median, row.median7d, row.quantity or 0
-	if qty >= THICK_QTY or not week or week <= 0 then
+	local live, week = row.median, row.median7d
+	if not week or week <= 0 then
 		return live
 	end
 	return min(live, week)
@@ -85,6 +83,16 @@ end
 
 function M.median(item)
 	return usual(item)
+end
+
+-- AHledger's estimated units sold a day, or nil without an estimate (or without AHledger).
+-- 0 means none sold this week.
+function M.sold_per_day(item)
+	local row = price(item)
+	if not row or type(row.soldPerDay) ~= 'number' then
+		return
+	end
+	return row.soldPerDay
 end
 
 function aux.event.PLAYER_LOGIN()

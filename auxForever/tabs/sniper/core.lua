@@ -140,8 +140,24 @@ end
 MARKET_NOW_SHARE = .25
 MARKET_SELLERS = 3
 MARKET_MIN_UNITS = 3
-function M.rest_market(cheapest, sellers, others, total)
+-- Commodity walls: 1 or 2 sellers can list a whole wall at the cheapest price (65 Small Radiant
+-- Shards at 1g 20s, one seller dumping 80 ore). Buying it out is a market reset, not a snipe, so a
+-- cheapest price with MARKET_MAX_WALL_UNITS or more units, or with MARKET_WALL_MIN_UNITS or more
+-- units that are at least MARKET_WALL_SHARE of all units listed, is the market too. Small snipes
+-- (a few units under a deep book) still count. cheapest_units is optional: without it only the
+-- seller rule applies, as before.
+MARKET_MAX_WALL_UNITS = 20
+MARKET_WALL_MIN_UNITS = 5
+MARKET_WALL_SHARE = .25
+function M.rest_market(cheapest, sellers, others, total, cheapest_units)
     if sellers >= MARKET_SELLERS then
+        return cheapest
+    end
+    local wall = cheapest_units or 0
+    if wall >= MARKET_MAX_WALL_UNITS then
+        return cheapest
+    end
+    if wall >= MARKET_WALL_MIN_UNITS and wall / (wall + (total or 0)) >= MARKET_WALL_SHARE then
         return cheapest
     end
     if total < MARKET_MIN_UNITS then
@@ -158,9 +174,9 @@ function M.rest_market(cheapest, sellers, others, total)
     end
 end
 
--- Live market from the auctions just opened (market_now), else AHledger's live median for the
--- player's market (sync's price table), else today's complete history market when it has volume
--- and sits above this listing (a wall, not the dump read_item just wrote).
+-- Live market from the auctions just opened (market_now), else AHledger's usual price for the
+-- player's market (sync's price table: the lower of its live and 7-day medians). Gear with a random
+-- ending is not priced by AHledger: it knows only the base item, all endings together.
 -- Usual price itself now includes today's market and tracks crashes (history.compute_value); this
 -- only supplies a same-day undercut wall so FB-036 flat markets are not "% of usual" phantoms.
 function M.deal_market(item_key, live_market, listing_price)
@@ -169,7 +185,7 @@ function M.deal_market(item_key, live_market, listing_price)
     end
     -- Sync's live median for this realm (RP Horde US, etc.). When it exists, do not fall back to
     -- aux's Full-scan wall: that is what made flat books look like undercuts of a stale 4g market.
-    local ahl = ahledger.median(item_key)
+    local ahl = not suffixed(item_key) and ahledger.median(item_key)
     if ahl and ahl > 0 then
         if listing_price and ahl > listing_price then
             return ahl
@@ -193,20 +209,38 @@ function M.market_now(records)
     if not cheapest then
         return
     end
-    local others, total, sellers = {}, 0, 0
+    local others, total, sellers, cheapest_units = {}, 0, 0, 0
     for _, record in ipairs(records) do
         if not record.own and (record.buyout_price or 0) > 0 then
             local unit = ceil(record.unit_buyout_price)
+            local units = history.record_units(record)
             if unit > cheapest then
-                local units = history.record_units(record)
                 tinsert(others, {price = unit, units = units})
                 total = total + units
             else
                 sellers = sellers + max(1, record.seller_count or 1)
+                cheapest_units = cheapest_units + units
             end
         end
     end
-    return rest_market(cheapest, sellers, others, total)
+    return rest_market(cheapest, sellers, others, total, cheapest_units)
+end
+
+-- Gear with a random ending ("10380:of spirit"): aux prices each ending on its own, AHledger only
+-- the base item (all endings together), so a weak ending looked cheap against the base median.
+-- Such keys are not priced by AHledger here. A key that is not a price key (nil, a number) is not.
+function suffixed(key)
+    return type(key) == 'string' and strfind(key, ':', 1, true) ~= nil and not strmatch(key, ':0$')
+end
+
+-- AHledger says nothing sold this week (soldPerDay 0): a flip bought to resell would not sell, so
+-- it is no deal unless a vendor buys it (below vendor price). Without an estimate, nothing changes.
+function M.no_sales(item_id, unit_price, vendor)
+    if vendor and vendor > 0 and unit_price and unit_price < vendor then
+        return false
+    end
+    local sold = ahledger.sold_per_day(item_id)
+    return sold ~= nil and sold <= 0
 end
 
 -- usual price, vendor price, days of history; nil when the client has not loaded the item yet
@@ -234,7 +268,7 @@ function M.item_facts(key, item_id)
     end
     -- AHledger sync's live median for this realm/faction (not 7d/30d — those lag crashes on
     -- thin RP houses). Unlocks Sniper without three thick Full-scan days of aux history.
-    local ahl_usual = ahledger.usual(item_id or key)
+    local ahl_usual = not suffixed(key) and ahledger.usual(item_id or key)
     if ahl_usual and ahl_usual > 0 then
         if history_days < MIN_DAYS then
             history_days = MIN_DAYS
@@ -306,7 +340,11 @@ function M.judge_record(record, market)
     end
     local percent, min_profit = settings()
     -- a deal already found is judged again (shown_deals) with the market it was found with
-    return judge(ceil(record.unit_buyout_price), usual, vendor, days, percent, min_profit, market or record.deal_market)
+    local reason, profit, pct = judge(ceil(record.unit_buyout_price), usual, vendor, days, percent, min_profit, market or record.deal_market)
+    if reason and reason ~= 'vendor' and no_sales(record.item_id, ceil(record.unit_buyout_price), vendor) then
+        return
+    end
+    return reason, profit, pct
 end
 
 local function find_deal(key)
@@ -487,14 +525,16 @@ scan.on_full_scan_view(function(at, key, flat)
     if not cheapest then
         return
     end
-    local others, total = {}, 0
+    local others, total, cheapest_units = {}, 0, 0
     for i = 1, #flat, 2 do
         if flat[i] > cheapest then
             tinsert(others, {price = flat[i], units = flat[i + 1]})
             total = total + flat[i + 1]
+        elseif flat[i] == cheapest then
+            cheapest_units = cheapest_units + flat[i + 1]
         end
     end
-    scan_markets[key] = rest_market(cheapest, 0, others, total)
+    scan_markets[key] = rest_market(cheapest, 0, others, total, cheapest_units)
 end)
 
 -- today's market as far as the Sniper remembers it, for the round's check on the item list: the
@@ -760,7 +800,11 @@ function check_list(results, seen, validator, round_scope_id)
                     -- those deals were missed until their price changed (found with the slow test
                     -- auction house)
                     local market = deal_market(price_key, remembered_market(key, price_key, price), price)
-                    if judge(price, usual, vendor, days, percent, min_profit, market) then
+                    local reason = judge(price, usual, vendor, days, percent, min_profit, market)
+                    if reason and reason ~= 'vendor' and no_sales(result.itemKey.itemID, price, vendor) then
+                        -- nothing sold this week: not opened, judged again when its price changes
+                        known[key] = price
+                    elseif reason then
                         tinsert(candidates, result)
                         candidate_keys[#candidates] = price_key
                     elseif not (market and judge(price, usual, vendor, days, percent, min_profit)) then
