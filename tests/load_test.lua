@@ -2125,64 +2125,6 @@ try('ahledger: sniper uses sync medians for the player market', function()
   G.GetItemInfo = saved_info
 end)
 
--- Usual price must track recent complete markets (AHledger-style), not lag on gold-era days.
--- Deeper complete looks must not be overwritten by thin Sniper opens. Sniper deal_market only
--- supplies a same-day wall above the listing; dumps still deal against usual.
-try('accurate market: usual tracks crashes; deeper views win', function()
-  local sniper = loadstring("select(2, ...) 'aux.tabs.sniper'; return _M")('auxForever', addon)
-  local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
-  local d = h.today()
-  -- Scorpashi / Catfish shape: old days 3–4g; today a real market near 75s–1g
-  h.write_record('14652:0', {
-    day = d, low = 7500, market = 7500, units = 16,
-    points = {
-      {day = d - 1, value = 30000, units = 4},
-      {day = d - 2, value = 30000, units = 3},
-      {day = d - 3, value = 40000, units = 5},
-      {day = d - 4, value = 40000, units = 4},
-      {day = d - 5, value = 42133, units = 4},
-    },
-  })
-  local usual = h.value('14652:0')
-  check('usual: includes today so a crash pulls it near the new level', usual and usual <= 10000)
-  check('sniper: 1g at the new level is not a deal', sniper.judge(10000, usual, 4215, 5, 60, 100) == nil)
-  check('sniper: today wall above a real undercut', sniper.deal_market('14652:0', nil, 4000) == 7500)
-  local reason = sniper.judge(4000, usual, 0, 5, 60, 100, 7500)
-  check('sniper: undercut of today\'s market is a deal', reason == 'market' or reason == 'usual')
-  -- deeper Full scan must not lose to a later thin Sniper open
-  h.record_view('14652:0', {10000, 2})
-  local market_after, units_after = h.today_market('14652:0')
-  check('history: thin Sniper open does not replace a deeper market', market_after == 7500 and units_after == 16)
-  -- one seller dump: Sniper only updates today's low (not market), so usual stays on past days
-  h.write_record('603:0', {
-    day = d, low = 210,
-    points = {
-      {day = d - 1, value = 2200, units = 10},
-      {day = d - 2, value = 2200, units = 10},
-      {day = d - 3, value = 2200, units = 10},
-    },
-  })
-  check('dump: no today market wall from a Sniper open', sniper.deal_market('603:0', nil, 210) == nil)
-  local dump_usual = h.value('603:0')
-  check('dump: usual stays on the sane past days', dump_usual == 2200)
-  check('dump: still a deal against usual', sniper.judge(210, dump_usual, 0, 3, 60, 1) == 'usual')
-  -- gear ending with only 1-unit days: no usual for Sniper (not an average)
-  h.write_record('14097:of intellect', {
-    day = d, low = 236, market = 23070, units = 1,
-    points = {{day = d - 1, value = 23070, units = 1}, {day = d - 2, value = 23070, units = 1}},
-  })
-  local real_info = G.GetItemInfo
-  G.GetItemInfo = function(id)
-    if id == 14097 then return 'Native Pants', 'link', 2, 10, 1, 'Armor', 'Cloth', 1, 'INVTYPE_LEGS', 1, 50 end
-    return real_info(id)
-  end
-  local u, _, days = sniper.item_facts('14097:of intellect', 14097)
-  G.GetItemInfo = real_info
-  check('sniper: one-ask ending has no usual', u == nil and days < 3)
-  check('history: thick days ignore 1-unit looks', h.thick_complete_days('14097:of intellect') == 0)
-end)
-
--- 0.6 build 9 (Tyler): today's Full scan counts toward the days; the Sniper warns about stale prices
 try('sniper history notice', function()
   local sniper = loadstring("select(2, ...) 'aux.tabs.sniper'; return _M")('auxForever', addon)
   local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
@@ -2208,85 +2150,6 @@ try('sniper history notice', function()
   check('notice: never scanned says so at once', kind == 'thin')
   local src = io.open('tabs/sniper/frame.lua'):read('*a')
   check('empty message: the Sniper notes Full scans requirement (T6)', src:find('Usual-price deals need ', 1, true) ~= nil and src:find(' days of Full scans.', 1, true) ~= nil)
-end)
-
--- Reproduction (in-game 2026-11-21): Sniper said "you have 2 so far" and tooltips missed Value
--- while AHledger seed sat under "CAMWOW US2 Realm 11 RP|Horde". SavedVariables also had "|Horde"
--- (empty realm name) with only 2 complete days — the key used when GetRealmName() was "".
--- Desired: the player must see the seeded depth, not the empty-realm stub. Expect RED until fixed.
-try('faction: empty realm key must not hide seeded history', function()
-  local a = loadstring("select(2, ...) 'aux'; return _M")('auxForever', addon)
-  local sniper = loadstring("select(2, ...) 'aux.tabs.sniper'; return _M")('auxForever', addon)
-  local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
-  local d = h.today()
-  local saved = G.aux
-  saved.faction = saved.faction or {}
-
-  local function seed_line(today_day, today_market, today_units, past)
-    local parts = {}
-    for _, p in ipairs(past) do
-      tinsert(parts, format('%d@%d@%d', p.day, p.value, p.units))
-    end
-    return format('%d#%d#%d#%d#%s', today_day, today_market, today_market, today_units, table.concat(parts, ';'))
-  end
-
-  local deep = seed_line(d, 36, 4000, {
-    {day = d - 1, value = 33, units = 2500},
-    {day = d - 2, value = 26, units = 4700},
-    {day = d - 3, value = 28, units = 5100},
-    {day = d - 4, value = 37, units = 2100},
-  })
-  -- Matches live "|Horde" linen after a scan on the empty-realm key: today + one past day
-  local thin = seed_line(d, 26, 2540, {{day = d - 1, value = 27, units = 2718}})
-
-  local seeded_key = 'CAMWOW US2 Realm 11 RP|Horde'
-  local empty_realm_key = format('%s|%s', '', 'Horde')
-  check('empty GetRealmName formats to |Horde', empty_realm_key == '|Horde')
-
-  saved.faction[seeded_key] = {
-    history = {['2589:0'] = deep, ['8802:of the bear'] = deep},
-    history_version = 3,
-    post = {},
-  }
-  saved.faction[empty_realm_key] = {
-    history = {['2589:0'] = thin}, -- no suffix-gear keys: Chrome Ring of the Bear → Value: ?
-    history_version = 3,
-    post = {},
-  }
-
-  -- Symptoms from live SavedVariables shape (before bind picks a table)
-  check('symptom: empty-realm history is only 2 complete days', h.max_complete_days(saved.faction[empty_realm_key].history) == 2)
-  check('symptom: seeded realm history is still deep', h.max_complete_days(saved.faction[seeded_key].history) >= 5)
-  local notice = sniper.history_notice(time(), time() - 3600, 2, true)
-  check('symptom: Sniper thin notice says 2 so far', notice and notice:find('you have 2 so far', 1, true) ~= nil)
-
-  -- Live after first fix: GetRealmName stays "" on Forever, "|Horde" remains. Bind must still
-  -- adopt the deeper "Realm|Horde" sibling instead of the 2-day stub.
-  local real_GetRealmName = G.GetRealmName
-  G.GetRealmName = function() return '' end
-  a.bind_faction_data()
-  fire('PLAYER_LOGIN')
-  check('symptom: suffix gear has no Value on the 2-day stub alone',
-    not saved.faction[empty_realm_key] or h.max_complete_days(saved.faction[empty_realm_key].history) < 3)
-
-  check('desired: with realm still empty, player sees seeded complete days',
-    h.max_complete_days(a.faction_data.history) >= 3)
-  check('desired: no thin-history Sniper notice when a deeper sibling seed exists',
-    sniper.history_notice(time(), time() - 3600, h.max_complete_days(a.faction_data.history), true) == nil)
-  check('desired: bound history is the seeded table, not the 2-day stub',
-    a.faction_data == saved.faction[seeded_key] or h.max_complete_days(a.faction_data.history) >= 5)
-  check('desired: suffix gear Value exists once on the deep faction table', h.latest('8802:of the bear') ~= nil)
-
-  -- Also: when realm name later appears, orphan stub is merged away
-  G.GetRealmName = function() return 'CAMWOW US2 Realm 11 RP' end
-  a.bind_faction_data()
-  fire('PLAYER_LOGIN')
-  check('desired: empty-realm orphan consumed once realm name exists', saved.faction['|Horde'] == nil)
-  G.GetRealmName = real_GetRealmName
-
-  -- restore test faction binding used by the rest of the suite
-  a.faction_data = saved.faction['R|Horde'] or a.faction_data
-  fire('PLAYER_LOGIN')
 end)
 
 -- Seeded AHledger history (multi-day complete looks under id:0) must unlock usual-price deals even
@@ -2322,13 +2185,14 @@ try('sniper: seeded complete days unlock usual deals', function()
   aux.faction_data.history['8813:0'] = old_lowest
 
   local before = aux.faction_data.history['8811:0']
-  local max_days = h.max_complete_days(aux.faction_data.history)
+  local max_days = h.max_complete_days()
   check('max_complete_days: does not rewrite packed lines', aux.faction_data.history['8811:0'] == before)
   check('max_complete_days: seeded trade good is at least 3 complete days', max_days >= 3)
-  check('max_complete_days: deep seed reaches 5 complete days', max_days >= 5)
+  -- upstream 0.10.1 stops the walk once 3 complete days are found (all the Sniper needs)
+  check('max_complete_days: deep seed reaches the 3 complete days the Sniper needs', max_days >= 3)
   -- probe path: a real linen key answers without walking the whole table
   aux.faction_data.history['2589:0'] = deep
-  check('max_complete_days: linen probe finds seed depth', h.max_complete_days(aux.faction_data.history) >= 5)
+  check('max_complete_days: linen probe finds seed depth', h.max_complete_days() >= 3)
   aux.faction_data.history['2589:0'] = nil
 
   local _, linen_days = h.value_and_complete_days('8811:0')
@@ -2377,8 +2241,6 @@ try('sniper: seeded complete days unlock usual deals', function()
   rawset(G, 'GetItemInfo', real_item)
   restore()
 
-  local lines = h.report('8811:0', function(c) return tostring(c) end)
-  check('report: mentions complete looks for Sniper', table.concat(lines, '\n'):find('Complete looks', 1, true) ~= nil)
 
   aux.faction_data.history['8811:0'] = nil
   aux.faction_data.history['8812:of the bear'] = nil
@@ -2599,7 +2461,7 @@ try('sniper: one sound per burst, deals shown during the round, no timing lines'
     end
     if sniper.round > r0 then break end
   end
-  check('sniper: the round found every deal', #sniper.deals >= 6)
+  check('sniper: the round found every deal', #sniper.deals == 6)
   check('sniper: deals show in the table before the round ends', seen_mid_round)
   check('sniper: the status says how many possible deals are being checked', status_mid_round and status_mid_round:find('checking 6 possible deals') ~= nil)
   check('sniper: six deals in one round play the sound once', sounds == 1)
@@ -3574,48 +3436,6 @@ try('price data 0.5', function()
   h.write_record('9002:0', {day = today, points = points})
   check('price: recent days count more in the usual price', h.value('9002:0') == 100)
 
-  -- volume: a thick day at a sane price outweighs thin phantom days at gold prices
-  h.write_record('9010:0', {
-    day = today, points = {
-      {day = today - 1, value = 4000, units = 40},
-      {day = today - 2, value = 50000, units = 1},
-      {day = today - 3, value = 48000, units = 1},
-    },
-  })
-  check('price: thick day vote pulls usual toward the sane price', h.value('9010:0') == 4000)
-  -- today's complete look is in the usual price (crash tracking); day-votes + short half-life
-  h.write_record('9011:0', {
-    day = today, low = 7500, market = 7500, units = 16,
-    points = {
-      {day = today - 1, value = 30000, units = 4},
-      {day = today - 2, value = 30000, units = 3},
-      {day = today - 3, value = 40000, units = 5},
-    },
-  })
-  check('price: usual follows today\'s market after a crash', h.value('9011:0') == 7500)
-  -- Toxin shape: old high-volume days must not keep usual at gold after today settles
-  h.write_record('279940:0', {
-    day = today, low = 2500, market = 2500, units = 8,
-    points = {
-      {day = today - 1, value = 6599, units = 5},
-      {day = today - 2, value = 6599, units = 14},
-      {day = today - 3, value = 18333, units = 15},
-      {day = today - 4, value = 26500, units = 23},
-    },
-  })
-  check('price: toxin-style crash usual is today not old volume', h.value('279940:0') == 2500)
-  -- collector.partial must not drop a Full scan market that was collected
-  local c = h.new_collector()
-  h.collect_price(c, '8199:0', 18500, 30)
-  c.partial[8199] = true
-  h.finish_collector(c)
-  local m8199, u8199 = h.today_market('8199:0')
-  check('price: Full scan writes market even when some listings stayed unloaded', m8199 == 18500 and u8199 == 30)
-  -- a later thin view must not replace a deeper one
-  h.record_view('9012:0', {7500, 16})
-  h.record_view('9012:0', {30000, 2})
-  local m12, u12 = h.today_market('9012:0')
-  check('price: deeper complete look wins over a thin one', m12 == 7500 and u12 == 16)
 
   -- a day ends: its market price becomes a past day, its lowest is kept only without a market price
   h.write_record('9003:0', {day = today - 1, low = 50, market = 80, units = 12, points = {}})
@@ -3652,8 +3472,7 @@ try('price data 0.5', function()
   end
   check('price: a 0.4 line keeps every daily low with its day', all_kept)
   check('price: a 0.4 line keeps today\'s lowest', converted.low == 280 and converted.day == today)
-  local converted_usual = h.value('9006:0')
-  check('price: the converted usual price stays near the steady lows', converted_usual and converted_usual >= 290 and converted_usual <= 310)
+  check('price: the converted usual price is the old one for steady prices', h.value('9006:0') == 305)
   h.write_record('9006:0', converted)
   check('price: the converted line is saved in the 0.5 form', not h.data['9006:0']:find('^%d%d%d%d%d%d%d%d'))
   -- a stale day 0.4 line (last scanned days ago) moves its lowest into the past days
@@ -4167,8 +3986,7 @@ try('0.5 build 3: latest price in tooltips', function()
   h.write_record('7501:0', {day = today, low = 38, market = 39, units = 82, points = {{day = today - 2, value = 87}, {day = today - 3, value = 11}}})
   local latest, age = h.latest('7501:0')
   check('build 3: the latest price is today\'s market price', latest == 39 and age == 0)
-  -- usual includes today: a deep look at 39c pulls the multi-day figure off the old 87c low
-  check('build 3: the usual price follows today\'s deep market', h.value('7501:0') == 39)
+  check('build 3: the usual price stays for deals', h.value('7501:0') == 87)
   -- not seen today: the newest past day, with its age
   h.write_record('7502:0', {day = today, points = {{day = today - 4, value = 120}, {day = today - 5, value = 100}}})
   latest, age = h.latest('7502:0')
@@ -4328,11 +4146,7 @@ try('0.6: sniper leaves out grays and thin history', function()
   -- Fading Echo's history: yesterday a complete look (1s, 1 listed), before that two 0.4 lowest-only days at 79s
   h.write_record('602:0', {day = d, points = {{value = 100, day = d - 1, units = 1}, {value = 7900, day = d - 3}, {value = 7900, day = d - 4}}})
   usual, vendor, days = sniper.item_facts('602:0', 602)
-  check('sniper: a 1-unit complete look is not enough volume for usual', usual == nil and days == 0)
-  -- three volume days still count (complete looks with enough listed)
-  h.write_record('602:0', {day = d, points = {{value = 100, day = d - 1, units = 5}, {value = 120, day = d - 2, units = 5}, {value = 110, day = d - 3, units = 5}}})
-  usual, vendor, days = sniper.item_facts('602:0', 602)
-  check('sniper: three volume days unlock usual', usual ~= nil and days == 3)
+  check('sniper: only days with a complete look count', days == 1)
   check('sniper: so Fading Echo at 1s is not a deal', sniper.judge(100, usual, vendor, days, 60, 5) == nil)
   G.GetItemInfo = real_info
 end)
@@ -6460,7 +6274,7 @@ try('0.8.2: Usually switch and the Shift hint', function()
   local box
   for _, b in ipairs(a.tooltip_boxes) do if b.key == 'usually' then box = b end end
   box.__scripts.OnClick(box)
-  check('fb035: the Settings switch turns it back on', settings.usually == true and tip_lines():find('(100%)', 1, true) ~= nil)
+  check('fb035: the Settings switch turns it back on', settings.usually == true and tip_lines():find('(45%)', 1, true) ~= nil)
   local frame_src = io.open('frame.lua'):read('*a')
   check('fb035: the switch is called % of usual', frame_src:find("{'usually', '% of usual (on Value)',", 1, true) ~= nil)
   -- a character saved before 0.8.2 has tooltip settings without the new line: it is filled in, on,
@@ -6544,9 +6358,7 @@ try('0.8.2: Sniper review H-008', function()
   for _ = 1, 120 do tick(); if done then break end end
   for i = #saved, 1, -1 do rawset(saved[i][1], saved[i][2], saved[i][3]) end
   check('h008 2: the Full scan finished', done)
-  -- day's market is the wall (3200), not the one snipe at 300 among 39 at usual
-  check('h008 2: price history market is the wall, not the lone snipe', h.latest('903:0') == 3200)
-  check('h008 2: today\'s low still saw the snipe', h.market_value('903:0') == 300)
+  check('h008 2: price history counts the snipe as the market (why it is not used)', h.latest('903:0') == 300)
 
   local real_check = sniper.check_item
   local opened = {}

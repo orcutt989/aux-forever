@@ -144,7 +144,7 @@ return function(env)
     check('basics: Grunt Axe 10% Small Glimmering Shard',
       by_id[10978] and by_id[10978].probability == .10)
 
-    -- Live-shaped history (copper): deep today market pulls usual off the old point.
+    -- Live-shaped history (copper): today market vs older point that still drives usual.
     h.write_record('10998:0', {
       day = today, low = 800, market = 800, units = 150,
       points = {{ day = today - 3, value = 4000, units = 23 }},
@@ -167,7 +167,7 @@ return function(env)
 
     local usual_essence = h.value('10998:0')
     local latest_essence = h.latest('10998:0')
-    check('basics: essence usual follows today deep market', usual_essence == 800)
+    check('basics: essence usual still old 40s', usual_essence == 4000)
     check('basics: essence latest is today 8s', latest_essence == 800)
 
     local function expected_from(price_of)
@@ -181,16 +181,16 @@ return function(env)
     local from_usual = expected_from(h.value)
     local from_latest = expected_from(function(key) return select(1, h.latest(key)) end)
 
-    check('basics: usual-based DE tracks today mats (~10s)',
-      from_usual > 900 and from_usual < 1200)
+    check('basics: usual-based DE matches inflated tip (~46s)',
+      from_usual > 4500 and from_usual < 4800)
     check('basics: latest-based DE is ~today mats (~10s)',
       from_latest > 900 and from_latest < 1200)
 
     local got = de.value('INVTYPE_WEAPON', 2, 25)
-    check('basics: DE value follows latest mats',
+    check('basics: DE value follows latest mats not stale usual',
       got and abs(got - from_latest) < 1)
-    check('basics: usual and latest DE agree after a deep today look',
-      got and abs(from_usual - from_latest) < 50)
+    check('basics: DE value is not the inflated usual expectation',
+      got and abs(got - from_usual) > 100)
   end)
 
   try('basics: link quality formats', function()
@@ -372,7 +372,8 @@ return function(env)
       for _, l in ipairs(lines) do
         if plain(l):find('^Value') then value_line = plain(l) end
       end
-      check('basics: Value shows age', value_line and value_line:find('seen 3 days ago', 1, true) ~= nil)
+      -- 0.9/0.10.1: the age suffix has no "seen " prefix and uses the short form (3d)
+      check('basics: Value shows age', value_line and value_line:find('3d', 1, true) ~= nil and value_line:find('seen ', 1, true) == nil)
     end)
   end)
 
@@ -396,7 +397,8 @@ return function(env)
       for _, l in ipairs(lines) do
         if plain(l):find('^Value') then value_line = plain(l) end
       end
-      check('basics: stack Value says for 3', value_line and value_line:find('for 3', 1, true) ~= nil)
+      -- 0.9 build 3: no "for N" suffix; with Shift held the stack shows the 1-item price
+      check('basics: Shift on a stack shows the 1-item price and no for-N suffix', value_line and value_line:find('Value: 0.40', 1, true) ~= nil and value_line:find('for 3', 1, true) == nil)
     end)
     G.IsShiftKeyDown = real_shift
   end)
