@@ -2,6 +2,7 @@ select(2, ...) 'aux.core.disenchant'
 
 local aux = require 'aux'
 local history = require 'aux.core.history'
+local ahledger = require 'aux.core.ahledger'
 
 local UNCOMMON, RARE, EPIC = 2, 3, 4
 
@@ -47,7 +48,9 @@ function M.value(slot, quality, level)
         -- Latest mat price (what the AH just showed), same idea as tooltip Value:.
         -- history.value (usual) ignores today's market until midnight and inflated Grunt Axe
         -- DE to ~46s while Lesser Astral Essence was 8s today.
-        local value = select(1, history.latest(key)) or history.value(key)
+        -- AHledger's live median for the mat (same price Sniper uses) when AHledger is installed;
+        -- otherwise the latest aux scan, then the multi-day usual price.
+        local value = ahledger.median(event.item_id) or select(1, history.latest(key)) or history.value(key)
         expectation = (expectation or 0) + event.probability * (event.min_quantity + event.max_quantity) / 2 * (value or 0)
     end
     return expectation

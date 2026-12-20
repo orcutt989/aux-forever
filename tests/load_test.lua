@@ -2125,6 +2125,89 @@ try('ahledger: sniper uses sync medians for the player market', function()
   G.GetItemInfo = saved_info
 end)
 
+-- AHledger mat prices for the disenchant value: AHledger live median per mat when AHledger is
+-- installed and knows the mat, else the latest aux scan, else the multi-day usual price.
+try('ahledger: disenchant value prefers AHledger mat prices, falls back per mat', function()
+  local de = assert(loadstring("select(2, ...) 'aux.core.disenchant'; return _M"))('auxForever', addon)
+  local aux_mod = assert(loadstring("select(2, ...) 'aux'; return _M"))('auxForever', addon)
+  local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
+  local hist = aux_mod.faction_data.history
+  local d = h.today()
+  local mats = {10940, 10938, 10939, 10978}
+  local saved_hist = {}
+  for _, id in ipairs(mats) do saved_hist[id] = hist[id .. ':0'] end
+  local saved_api = rawget(_G, 'AHledgerAPI')
+  -- Green chest ilvl 16-20 (armor): 75% Strange Dust (10940, 2-3), 20% Greater Magic Essence
+  -- (10939, 1-2), 5% Small Radiant Shard (10978, 1). Expected avg qty 2.5 / 1.5 / 1.
+  local function expected(p40, p39, p78)
+    return 0.75 * 2.5 * p40 + 0.20 * 1.5 * p39 + 0.05 * 1 * p78
+  end
+  local function near(a, b) return a and b and math.abs(a - b) < 1e-6 end
+  local function de_value() return de.value('INVTYPE_CHEST', 2, 18) end
+  -- aux history: 10940 and 10939 seen today, 10978 only on past days (latest = newest past day)
+  h.write_record('10940:0', {day = d, low = 100, market = 100, units = 50, points = {{day = d - 1, value = 300, units = 50}, {day = d - 2, value = 300, units = 50}}})
+  h.write_record('10939:0', {day = d, low = 500, market = 500, units = 20, points = {{day = d - 1, value = 700, units = 20}, {day = d - 2, value = 700, units = 20}}})
+  h.write_record('10978:0', {day = d, points = {{day = d - 1, value = 2000, units = 5}, {day = d - 2, value = 2000, units = 5}}})
+  check('de ahl: setup latest 10940', h.latest('10940:0') == 100)
+  check('de ahl: setup latest 10978 (newest past day)', h.latest('10978:0') == 2000)
+  local fallback_all = expected(100, 500, 2000)
+
+  -- 1) AHledger absent: unchanged latest / usual fallback
+  rawset(_G, 'AHledgerAPI', nil)
+  check('de ahl: without AHledger uses latest, then usual', near(de_value(), fallback_all))
+
+  -- 2) AHledger knows every mat: its live medians win over aux history
+  rawset(_G, 'AHledgerAPI', {
+    GetMarket = function() return 'forever/de-test/all' end,
+    GetPrice = function(id)
+      id = tonumber(id)
+      if id == 10940 then return { median = 40, median7d = 45, quantity = 300 } end
+      if id == 10939 then return { median = 250, median7d = 260, quantity = 40 } end
+      if id == 10978 then return { median = 1500, median7d = 1600, quantity = 12 } end
+    end,
+  })
+  check('de ahl: AHledger prices used for every mat', near(de_value(), expected(40, 250, 1500)))
+
+  -- 3) AHledger knows only one mat: the others fall back to latest / usual
+  rawset(_G, 'AHledgerAPI', {
+    GetMarket = function() return 'forever/de-test/partial' end,
+    GetPrice = function(id)
+      if tonumber(id) == 10939 then return { median = 250, median7d = 260, quantity = 40 } end
+    end,
+  })
+  check('de ahl: mat without AHledger price falls back to latest / usual', near(de_value(), expected(100, 250, 2000)))
+
+  -- 4) AHledger installed but knows none of the mats: same as no AHledger
+  rawset(_G, 'AHledgerAPI', {
+    GetMarket = function() return 'forever/de-test/none' end,
+    GetPrice = function() return nil end,
+  })
+  check('de ahl: AHledger with no mat prices falls back fully', near(de_value(), fallback_all))
+
+  -- 5) Thin AHledger book: same conservative min(live, 7d) as Sniper usual
+  rawset(_G, 'AHledgerAPI', {
+    GetMarket = function() return 'forever/de-test/thin' end,
+    GetPrice = function(id)
+      id = tonumber(id)
+      if id == 10940 then return { median = 40, median7d = 45, quantity = 300 } end
+      if id == 10939 then return { median = 250, median7d = 260, quantity = 40 } end
+      if id == 10978 then return { median = 9000, median7d = 1600, quantity = 1 } end
+    end,
+  })
+  check('de ahl: thin AHledger book uses min(live, 7d)', near(de_value(), expected(40, 250, 1600)))
+
+  -- 6) Unchanged semantics: no distribution -> nil; distribution but no prices at all -> 0
+  rawset(_G, 'AHledgerAPI', nil)
+  check('de ahl: white item still nil', de.value('INVTYPE_CHEST', 1, 18) == nil)
+  for _, id in ipairs(mats) do hist[id .. ':0'] = nil end
+  h.invalidate_cache()
+  check('de ahl: no prices anywhere still 0', de_value() == 0)
+
+  for _, id in ipairs(mats) do hist[id .. ':0'] = saved_hist[id] end
+  h.invalidate_cache()
+  rawset(_G, 'AHledgerAPI', saved_api)
+end)
+
 try('sniper history notice', function()
   local sniper = loadstring("select(2, ...) 'aux.tabs.sniper'; return _M")('auxForever', addon)
   local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
