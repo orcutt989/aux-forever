@@ -95,6 +95,16 @@ function M.sold_per_day(item)
 	return row.soldPerDay
 end
 
+-- AHledger's usual price for a price key ("11177:0"), or nil. Gear with a random ending
+-- ("10380:of spirit") gets nil: aux prices each ending on its own, AHledger only the base item,
+-- all endings together (the same rule as the Sniper). Callers fall back to aux's own history.
+function M.usual_for_key(key)
+	if type(key) ~= 'string' or not strmatch(key, '^%d+:0$') then
+		return
+	end
+	return usual(key)
+end
+
 function aux.event.PLAYER_LOGIN()
 	local m = market()
 	if m and available() then

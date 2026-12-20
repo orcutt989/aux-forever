@@ -10841,6 +10841,58 @@ try('sniper filters: AHledger 7d clamp, commodity walls, suffix gear, no sales',
   rawset(_G, 'AHledgerAPI', saved_api)
 end)
 
+
+-- The Search tab's "% of usual" column follows the Sniper: AHledger's usual price for items
+-- without a random ending, aux's own per-ending history for gear with a random ending.
+try('search % of usual: AHledger usual for items without a random ending', function()
+  local al = loadstring("select(2, ...) 'aux.gui.auction_listing'; return _M")('auxForever', addon)
+  local ahl = loadstring("select(2, ...) 'aux.core.ahledger'; return _M")('auxForever', addon)
+  local h = loadstring("select(2, ...) 'aux.core.history'; return _M")('auxForever', addon)
+  local gui = loadstring("select(2, ...) 'aux.gui'; return _M")('auxForever', addon)
+  local d = h.today()
+  local function hist(key, v)
+    h.write_record(key, {day = d, points = {{value = v, day = d - 1, units = 10}, {value = v, day = d - 2, units = 10}, {value = v, day = d - 3, units = 10}}})
+  end
+  -- aux history says 2g for the shard and 2g for the "of spirit" ending
+  hist('11177:0', 20000)
+  hist('10380:of spirit', 20000)
+  hist('2589:0', 1000)
+  local saved_api = rawget(_G, 'AHledgerAPI')
+  local prices = {
+    [11177] = {median = 36500, median7d = 9907, quantity = 54},
+    [10380] = {median = 42000, median7d = 34127, quantity = 9},
+  }
+  local col
+  for _, c in ipairs(al.search_columns) do
+    if type(c.title) == 'table' and c.title[2] == '% of\nusual' then col = c end
+  end
+  check('search %: the column exists', col ~= nil)
+  local cell = {text = new_frame()}
+  local function shown(record)
+    col.fill(cell, record)
+    return tostring(cell.text.__text)
+  end
+  local function pct(price, usual) return gui.percentage_historical(math.floor(100 * price / usual + 0.5)) end
+  local shard = {price_key = '11177:0', item_key = '11177:0', count = 1, unit_buyout_price = 12000, buyout_price = 12000, unit_bid_price = 0, bid_price = 0}
+  local spirit = {price_key = '10380:of spirit', item_key = '10380:55', count = 1, unit_buyout_price = 12000, buyout_price = 12000, unit_bid_price = 0, bid_price = 0}
+  local linen = {price_key = '2589:0', item_key = '2589:0', count = 1, unit_buyout_price = 500, buyout_price = 500, unit_bid_price = 0, bid_price = 0}
+
+  rawset(_G, 'AHledgerAPI', {GetMarket = function() return 'forever/rp/alliance/us' end, GetPrice = function(id) return prices[tonumber(id)] end})
+  check('search %: usual_for_key gives AHledger usual for a key without an ending', ahl.usual_for_key('11177:0') == 9907)
+  check('search %: usual_for_key gives nothing for a random ending', ahl.usual_for_key('10380:of spirit') == nil)
+  check('search %: usual_for_key gives nothing for a version key', ahl.usual_for_key('10380:55') == nil)
+  local s1 = shown(shard)
+  check('search %: a plain item uses AHledger usual (1g 20s of 99s 07c)', s1 == pct(12000, 9907))
+  check('search %: not aux history for that item', s1 ~= pct(12000, 20000))
+  check('search %: random-ending gear keeps aux per-ending history', shown(spirit) == pct(12000, 20000))
+  check('search %: an item AHledger does not price falls back to aux history', shown(linen) == pct(500, 1000))
+
+  rawset(_G, 'AHledgerAPI', nil)
+  check('search %: without AHledger the plain item uses aux history', shown(shard) == pct(12000, 20000))
+  rawset(_G, 'AHledgerAPI', saved_api)
+  for _, key in ipairs{'11177:0', '10380:of spirit', '2589:0'} do h.data[key] = nil end
+end)
+
 -- what players do while the auction house is still answering: a slow auction house that answers
 -- a second later (tests/timing_test.lua, tests/slow_server.lua; FB-021)
 local test_env = {

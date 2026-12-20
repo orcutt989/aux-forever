@@ -5,6 +5,7 @@ local info = require 'aux.util.info'
 local sort_util = require 'aux.util.sort'
 local money = require 'aux.util.money'
 local history = require 'aux.core.history'
+local ahledger = require 'aux.core.ahledger'
 local gui = require 'aux.gui'
 local tooltip = require 'aux.core.tooltip'
 
@@ -472,7 +473,10 @@ M.bids_columns = {
 function record_percentage(record)
     if not record then return end
 
-    local historical_value = history.value(record.price_key or record.item_key) or 0
+    -- AHledger's usual price for items without a random ending, as the Sniper judges deals, so the
+    -- column agrees with it; aux's own history otherwise (random endings, or no AHledger price)
+    local key = record.price_key or record.item_key
+    local historical_value = ahledger.usual_for_key(key) or history.value(key) or 0
     if historical_value > 0 then
         if record.unit_buyout_price > 0 or percentage_for_bid then
             local unit_price = percentage_for_bid and record.unit_bid_price or record.unit_buyout_price
