@@ -87,22 +87,7 @@ function M.median(item)
 	return usual(item)
 end
 
--- Ask once per session to run AHledger as scanner-only so its tooltip does not double ours.
-local asked
-function M.maybe_request_scanner_only()
-	if asked or not available() then
-		return
-	end
-	asked = true
-	local a = api()
-	if type(a.RequestScannerOnly) ~= 'function' then
-		return
-	end
-	a.RequestScannerOnly('auxForever', function() end)
-end
-
 function aux.event.PLAYER_LOGIN()
-	maybe_request_scanner_only()
 	local m = market()
 	if m and available() then
 		aux.print(credit() .. ' · ' .. (api().GetMarketLabel and api().GetMarketLabel() or m))
